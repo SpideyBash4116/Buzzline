@@ -4,7 +4,91 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Buzzline{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <style>
+:root { --bg:#100d20; --panel:#1b1730; --panel2:#24203d; --purple:#8053d6; --blue:#426bd0; --text:#f4f0ff; --muted:#aaa1c4; --line:#342c50; }
+* { box-sizing:border-box; }
+body { margin:0; color:var(--text); background:radial-gradient(ellipse at 15% 0%, #29204a 0, transparent 42%), linear-gradient(135deg,#100d20,#11172d); font:14px Tahoma, Verdana, Arial, sans-serif; min-height:100vh; }
+.topbar { height:70px; display:flex; align-items:center; gap:18px; padding:0 max(calc((100% - 1080px)/2),24px); background:linear-gradient(#30234f,#1b1730); border-bottom:1px solid #48366f; box-shadow:0 3px 12px #080612; }
+.brand { font-size:25px; font-weight:bold; letter-spacing:-1px; text-shadow:0 1px #bca2ff; }
+.brand-icon { display:inline-grid; place-items:center; width:32px;height:32px;border-radius:9px;background:linear-gradient(#a17af0,#6040a7);margin-right:7px;box-shadow:inset 0 1px #d7c7ff,0 2px 5px #090611; }
+.tagline { color:#bdb1dc; border-left:1px solid #55466e; padding-left:17px; }
+.page { max-width:1080px; margin:28px auto; padding:0 18px; }
+.panel { background:linear-gradient(145deg,#211b39,#19152b); border:1px solid var(--line); border-radius:9px; box-shadow:0 3px 9px #09071388,inset 0 1px #ffffff0b; }
+.layout { display:grid; grid-template-columns:230px minmax(0,1fr); gap:20px; align-items:start; }
+.sidebar { padding:20px; text-align:center; position:sticky;top:18px; }
+.profile-bubble,.avatar { display:grid;place-items:center;border-radius:50%;background:linear-gradient(145deg,#8d62e5,#315ab8);font-weight:bold;color:white; }
+.profile-bubble { width:62px;height:62px;margin:0 auto 10px;font-size:25px;border:3px solid #b39af0; }
+.sidebar h3 { margin:5px 0; }
+.muted { color:var(--muted); }
+.side-link { text-align:left;padding:12px 10px;margin-top:7px;border-radius:6px;color:#ded5f5;background:#ffffff06; }
+.side-link.active { background:#493574;color:white;border:1px solid #7255a8; }
+.side-link small { color:#8f85a9;float:right; }
+.sidebar form { margin-top:20px; }
+.main-column { min-width:0; }
+.composer { padding:18px; }
+h1,h2,h3,p { margin-top:0; }
+h2 { font-size:18px;margin-bottom:13px; }
+textarea,input { width:100%; color:var(--text); background:#120f21; border:1px solid #40345f; border-radius:6px; padding:12px; font:inherit; outline:none; }
+textarea:focus,input:focus { border-color:#9774e6; box-shadow:0 0 0 2px #8053d633; }
+textarea { resize:vertical; }
+.composer-bottom { display:flex;align-items:center;gap:14px;margin-top:12px; }
+.image-pick { color:#bca5f4;cursor:pointer; }
+.image-pick input { display:none; }
+button { cursor:pointer;font:inherit; }
+.primary { color:white;border:1px solid #a58aee;border-radius:6px;padding:9px 16px;font-weight:bold;background:linear-gradient(#936be5,#6743b4);box-shadow:inset 0 1px #ffffff66,0 2px 4px #090611; }
+.primary:hover { filter:brightness(1.12); }
+.composer-bottom .primary { margin-left:auto; }
+.quiet { color:#d6c9f5;background:#30264a;border:1px solid #51416f;border-radius:6px;padding:9px; }
+.wide { width:100%; }
+.feed-heading { display:flex;align-items:baseline;justify-content:space-between;margin:22px 3px 12px; }
+.feed-heading h2 { margin:0; }
+.buzz-card { padding:17px;margin-bottom:12px; }
+.buzz-head { display:flex;align-items:center;gap:10px; }
+.avatar { width:38px;height:38px;flex:0 0 38px; }
+.tiny { font-size:11px;margin-top:3px; }
+.buzz-body { line-height:1.55;white-space:normal;margin:14px 0;overflow-wrap:anywhere; }
+.buzz-image { display:block;max-width:100%;max-height:440px;object-fit:contain;border-radius:7px;border:1px solid #44365f;margin:12px 0;background:#0d0b17; }
+.actions { display:flex;gap:20px;border-top:1px solid #352c4e;padding-top:12px;margin-top:12px; }
+.action { color:#bdb0dc;background:none;border:0;padding:2px 0; }
+.action:hover { color:#c7a9ff; }
+.empty { text-align:center;padding:30px;color:var(--muted); }
+.auth-card { max-width:390px;margin:55px auto;padding:28px; }
+.auth-card h1 { margin-bottom:7px; }
+.auth-card label { display:block;margin:16px 0 7px;color:#d5c9ee; }
+.auth-card .primary { margin-top:20px; }
+.orb { display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:linear-gradient(#9b75eb,#5236a0);font-size:30px;margin-bottom:16px;box-shadow:inset 0 1px #ffffff77,0 3px 8px #090611; }
+.switch { text-align:center;margin:18px 0 0;color:var(--muted); }
+a { color:#bda2ff; }
+.notice { padding:10px 14px;background:#38234b;border:1px solid #76509b;border-radius:7px;margin-bottom:15px; }
+.notice p { margin:0; }
+.error { color:#ff9da9;margin-top:9px; }
+footer { text-align:center;color:#716987;padding:25px;font-size:11px; }
+@media(max-width:700px) { .layout{grid-template-columns:1fr}.sidebar{position:static}.tagline{display:none}.topbar{padding:0 18px}.composer-bottom{flex-wrap:wrap}.composer-bottom .primary{margin-left:auto} }
+
+/* Navigation links in sidebar */
+a.side-link {
+  display: block;
+  text-decoration: none;
+  text-align: left;
+  padding: 12px 10px;
+  margin-top: 7px;
+  border-radius: 6px;
+  color: #ded5f5;
+  background: #ffffff06;
+}
+a.side-link:hover { background: #ffffff10; color: white; }
+a.side-link.active { background: #493574; color: white; border: 1px solid #7255a8; }
+
+/* Profile page */
+.profile-header { padding: 22px; margin-bottom: 8px; }
+.profile-top { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
+.profile-bubble.large { width: 72px; height: 72px; font-size: 30px; margin: 0; flex-shrink: 0; }
+.stats-row { display: flex; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+.stat { flex: 1 1 90px; text-align: center; background: #ffffff06; border-radius: 8px; padding: 10px 6px; }
+.stat strong { display: block; font-size: 18px; color: #d7c7ff; }
+.stat span { font-size: 11px; color: var(--muted); }
+
+  </style>
 </head>
 <body>
   <div class="topbar">
