@@ -12,6 +12,7 @@ dependencies = [
 ]
 
 [tool.setuptools]
+packages = []
 py-modules = ["app"]
 
 [dependency-groups]
