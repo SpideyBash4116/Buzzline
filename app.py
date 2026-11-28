@@ -23,19 +23,11 @@ ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 def load_or_create_secret():
-    """Keep the same secret across restarts so sessions stay valid."""
-    env = os.environ.get("BUZZLINE_SECRET_KEY")
-    if env:
-        return env
-    if SECRET_FILE.exists():
-        return SECRET_FILE.read_text().strip()
-    key = secrets.token_hex(32)
-    try:
-        SECRET_FILE.write_text(key)
-    except OSError:
-        # Read-only runtimes need BUZZLINE_SECRET_KEY configured for stable sessions.
-        pass
-    return key
+    """Read the configured secret without requesting randomness during Worker startup."""
+    return os.environ.get(
+        "BUZZLINE_SECRET_KEY",
+        "LOCAL-ONLY-CHANGE-ME-BUZZLINE-SECRET-KEY",
+    )
 
 app = Flask(__name__)
 app.config.update(
