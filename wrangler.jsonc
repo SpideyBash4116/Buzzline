@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "buzzline",
-  "main": "app.py",
+  "main": "src/worker.py",
   "compatibility_date": "2026-11-28",
   "compatibility_flags": ["python_workers"]
 }
