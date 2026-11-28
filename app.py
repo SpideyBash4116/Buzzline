@@ -8,6 +8,7 @@ from flask import Flask, request, jsonify, session, render_template, redirect, u
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from PIL import Image, UnidentifiedImageError
+from workers import wsgi
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "uploads"
@@ -357,3 +358,5 @@ if __name__ == "__main__":
     init_db()
     print("Buzzline is starting at http://127.0.0.1:5000")
     app.run(host="127.0.0.1", port=5000, debug=False)
+
+Default = wsgi.entrypoint(app)
