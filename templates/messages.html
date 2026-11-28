@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Messages · Buzzline{% endblock %}
+{% block content %}
+<div class="layout">
+  <aside class="sidebar panel">
+    <div class="profile-bubble">{{ user.username[0]|upper }}</div>
+    <h3>@{{ user.username }}</h3>
+    <p class="muted">You're on Buzzline.</p>
+    <a class="side-link" href="{{ url_for('home') }}">⌂ &nbsp; Home</a>
+    <a class="side-link" href="{{ url_for('explore') }}">✧ &nbsp; Explore</a>
+    <a class="side-link" href="{{ url_for('profile') }}">♙ &nbsp; Profile</a>
+    <a class="side-link active" href="{{ url_for('messages_page') }}">✉ &nbsp; Messages</a>
+    <form method="post" action="{{ url_for('logout') }}"><button class="quiet wide">Sign out</button></form>
+  </aside>
+  <section class="main-column">
+    <div class="feed-heading"><h2>Messages</h2><span class="muted">Private conversations</span></div>
+    {% if missing_peer %}<div class="panel empty">That Buzzline user doesn't exist.</div>{% endif %}
+    <div class="chat-layout">
+      <section class="panel chat-list">
+        <h2>Conversations</h2>
+        <form id="start-chat" style="display:flex;gap:7px;margin-bottom:12px">
+          <input id="new-username" placeholder="Find username…" maxlength="20" required>
+          <button class="primary" type="submit">Open</button>
+        </form>
+        <div id="conversation-list" class="muted">Loading conversations…</div>
+      </section>
+      <section class="panel chat-panel">
+        <h2 id="thread-title">{% if peer %}@{{ peer.username }}{% else %}Your inbox{% endif %}</h2>
+        <div id="chat-window" class="chat-window"><div class="empty">Choose a conversation or enter someone's username.</div></div>
+        <form id="send-form" class="chat-compose" {% if not peer %}hidden{% endif %}>
+          <textarea id="message-body" maxlength="1000" rows="2" placeholder="Write a message…" required></textarea>
+          <button class="primary" type="submit">Send</button>
+        </form>
+        <div id="chat-error" class="error"></div>
+      </section>
+    </div>
+  </section>
+</div>
+<script>
+const activePeer = {{ (peer.username if peer else '')|tojson }};
+const csrfToken = {{ session.get('csrf', '')|tojson }};
+const conversationList = document.getElementById('conversation-list');
+const chatWindow = document.getElementById('chat-window');
+const sendForm = document.getElementById('send-form');
+const messageBody = document.getElementById('message-body');
+const chatError = document.getElementById('chat-error');
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function openChat(username) {
+  window.location.href = '/messages/' + encodeURIComponent(username);
+}
+async function loadConversations() {
+  const response = await fetch('/api/messages');
+  if (!response.ok) {
+    conversationList.textContent = response.status === 401 ? 'Please sign in again.' : 'Could not load conversations.';
+    return;
+  }
+  const data = await response.json();
+  conversationList.innerHTML = data.conversations.length
+    ? data.conversations.map(c => '<a class="chat-person ' +
+      (c.username.toLowerCase() === activePeer.toLowerCase() ? 'active' : '') +
+      '" href="/messages/' + encodeURIComponent(c.username) + '"><strong>@' +
+      esc(c.username) + '</strong><small>' + esc(c.last_message) +
+      (c.unread_count ? ' · ' + c.unread_count + ' new' : '') +
+      '</small></a>').join('')
+    : '<div class="empty">No conversations yet.</div>';
+}
+async function loadThread() {
+  if (!activePeer) return;
+  const response = await fetch('/api/messages/' + encodeURIComponent(activePeer));
+  if (!response.ok) {
+    chatError.textContent = response.status === 404 ? 'That user was not found.' : 'Could not load this conversation.';
+    return;
+  }
+  const data = await response.json();
+  document.getElementById('thread-title').textContent = '@' + data.peer.username;
+  chatWindow.innerHTML = data.messages.length ? data.messages.map(m => {
+    const mine = Number(m.sender_id) !== Number(data.peer.id);
+    const time = new Date(m.created_at).toLocaleString();
+    return '<div class="chat-bubble ' + (mine ? 'mine' : '') + '">' +
+      esc(m.body).replace(/\n/g, '<br>') +
+      '<span class="chat-time">' + (mine ? 'You' : '@' + esc(data.peer.username)) +
+      ' · ' + esc(time) + '</span></div>';
+  }).join('') : '<div class="empty">Say hello to start the conversation.</div>';
+  chatWindow.scrollTop = chatWindow.scrollHeight;
+  loadConversations();
+}
+document.getElementById('start-chat').addEventListener('submit', event => {
+  event.preventDefault();
+  const username = document.getElementById('new-username').value.trim();
+  if (username) openChat(username);
+});
+sendForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  chatError.textContent = '';
+  const body = messageBody.value.trim();
+  if (!body) return;
+  const response = await fetch('/api/messages/' + encodeURIComponent(activePeer), {
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+    body:JSON.stringify({body})
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    chatError.textContent = result.error || 'Message could not be sent.';
+    return;
+  }
+  messageBody.value = '';
+  await loadThread();
+});
+loadConversations();
+if (activePeer) loadThread();
+</script>
+{% endblock %}
