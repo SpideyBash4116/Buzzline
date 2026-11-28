@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Profile · Buzzline{% endblock %}
+{% block content %}
+<div class="layout">
+  <aside class="sidebar panel">
+    <div class="profile-bubble">{{ user.username[0]|upper }}</div>
+    <h3>@{{ user.username }}</h3>
+    <p class="muted">You're on Buzzline.</p>
+    <a class="side-link" href="{{ url_for('home') }}">⌂ &nbsp; Home</a>
+    <a class="side-link" href="{{ url_for('explore') }}">✧ &nbsp; Explore</a>
+    <a class="side-link active" href="{{ url_for('profile') }}">♙ &nbsp; Profile</a>
+    <form method="post" action="{{ url_for('logout') }}"><button class="quiet wide">Sign out</button></form>
+  </aside>
+  <section class="main-column">
+    <div class="panel profile-header">
+      <div class="profile-top">
+        <div class="profile-bubble large">{{ user.username[0]|upper }}</div>
+        <div>
+          <h2 id="profile-name">@{{ user.username }}</h2>
+          <p class="muted" id="profile-joined">Loading…</p>
+        </div>
+      </div>
+      <div class="stats-row" id="profile-stats">
+        <div class="stat"><strong>—</strong><span>Buzzes</span></div>
+        <div class="stat"><strong>—</strong><span>Favorites received</span></div>
+        <div class="stat"><strong>—</strong><span>Rebuzzes received</span></div>
+        <div class="stat"><strong>—</strong><span>Favorites given</span></div>
+        <div class="stat"><strong>—</strong><span>Rebuzzes given</span></div>
+      </div>
+    </div>
+    <div class="feed-heading">
+      <h2>Your buzzes</h2>
+      <span class="muted">Posts you've shared</span>
+    </div>
+    <div id="feed"><div class="panel empty">Loading…</div></div>
+  </section>
+</div>
+<script>
+const feed = document.getElementById('feed');
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function card(b) {
+  const image = b.image_name ? `<img class="buzz-image" src="/uploads/${encodeURIComponent(b.image_name)}" alt="Image attached to buzz">` : '';
+  const date = new Date(b.created_at).toLocaleString();
+  return `<article class="panel buzz-card">
+    <div class="buzz-head"><div class="avatar">${esc(b.username.charAt(0).toUpperCase())}</div><div><strong>${esc(b.username)}</strong><div class="muted tiny">@${esc(b.username)} · ${esc(date)}</div></div></div>
+    ${b.body ? `<p class="buzz-body">${esc(b.body).replace(/\n/g,'<br>')}</p>` : ''}
+    ${image}
+    <div class="actions">
+      <button class="action" data-action="favorite" data-id="${b.id}">${b.favorited ? '♥' : '♡'} Favorite · ${b.favorite_count}</button>
+      <button class="action" data-action="rebuzz" data-id="${b.id}">↻ Rebuzz · ${b.rebuzz_count}</button>
+    </div>
+  </article>`;
+}
+async function loadProfile() {
+  const r = await fetch('/api/profile');
+  if (!r.ok) { feed.innerHTML = '<div class="panel empty">Please sign in again.</div>'; return; }
+  const data = await r.json();
+  document.getElementById('profile-name').textContent = '@' + data.username;
+  const joined = new Date(data.joined).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  document.getElementById('profile-joined').textContent = 'Joined ' + joined;
+  const s = data.stats;
+  document.getElementById('profile-stats').innerHTML = `
+    <div class="stat"><strong>${s.buzz_count}</strong><span>Buzzes</span></div>
+    <div class="stat"><strong>${s.favorites_received}</strong><span>Favorites received</span></div>
+    <div class="stat"><strong>${s.rebuzzes_received}</strong><span>Rebuzzes received</span></div>
+    <div class="stat"><strong>${s.favorites_given}</strong><span>Favorites given</span></div>
+    <div class="stat"><strong>${s.rebuzzes_given}</strong><span>Rebuzzes given</span></div>
+  `;
+  feed.innerHTML = data.buzzes.length
+    ? data.buzzes.map(card).join('')
+    : '<div class="panel empty">You haven\'t posted any buzzes yet.</div>';
+}
+feed.addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const r = await fetch(`/api/buzz/${btn.dataset.id}/${btn.dataset.action}`, {method:'POST'});
+  const result = await r.json();
+  if (!r.ok) { alert(result.error || 'Action failed.'); return; }
+  loadProfile();
+});
+loadProfile();
+</script>
+{% endblock %}

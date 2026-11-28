@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Explore · Buzzline{% endblock %}
+{% block content %}
+<div class="layout">
+  <aside class="sidebar panel">
+    <div class="profile-bubble">{{ user.username[0]|upper }}</div>
+    <h3>@{{ user.username }}</h3>
+    <p class="muted">You're on Buzzline.</p>
+    <a class="side-link" href="{{ url_for('home') }}">⌂ &nbsp; Home</a>
+    <a class="side-link active" href="{{ url_for('explore') }}">✧ &nbsp; Explore</a>
+    <a class="side-link" href="{{ url_for('profile') }}">♙ &nbsp; Profile</a>
+    <form method="post" action="{{ url_for('logout') }}"><button class="quiet wide">Sign out</button></form>
+  </aside>
+  <section class="main-column">
+    <div class="feed-heading">
+      <h2>Explore</h2>
+      <span class="muted">Buzzes ranked by engagement</span>
+    </div>
+    <div id="feed"><div class="panel empty">Loading the buzz...</div></div>
+  </section>
+</div>
+<script>
+const feed = document.getElementById('feed');
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function card(b) {
+  const image = b.image_name ? `<img class="buzz-image" src="/uploads/${encodeURIComponent(b.image_name)}" alt="Image attached to buzz">` : '';
+  const date = new Date(b.created_at).toLocaleString();
+  return `<article class="panel buzz-card">
+    <div class="buzz-head"><div class="avatar">${esc(b.username.charAt(0).toUpperCase())}</div><div><strong>${esc(b.username)}</strong><div class="muted tiny">@${esc(b.username)} · ${esc(date)}</div></div></div>
+    ${b.body ? `<p class="buzz-body">${esc(b.body).replace(/\n/g,'<br>')}</p>` : ''}
+    ${image}
+    <div class="actions">
+      <button class="action" data-action="favorite" data-id="${b.id}">${b.favorited ? '♥' : '♡'} Favorite · ${b.favorite_count}</button>
+      <button class="action" data-action="rebuzz" data-id="${b.id}">↻ Rebuzz · ${b.rebuzz_count}</button>
+    </div>
+  </article>`;
+}
+async function loadFeed() {
+  const r = await fetch('/api/explore');
+  if (!r.ok) { feed.innerHTML = '<div class="panel empty">Please sign in again.</div>'; return; }
+  const data = await r.json();
+  feed.innerHTML = data.buzzes.length ? data.buzzes.map(card).join('') : '<div class="panel empty">Nothing to explore yet. Be the first to buzz!</div>';
+}
+feed.addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const r = await fetch(`/api/buzz/${btn.dataset.id}/${btn.dataset.action}`, {method:'POST'});
+  const result = await r.json();
+  if (!r.ok) { alert(result.error || 'Action failed.'); return; }
+  loadFeed();
+});
+loadFeed();
+</script>
+{% endblock %}
