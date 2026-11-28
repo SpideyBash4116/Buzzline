@@ -13,3 +13,10 @@ dev = [
     "workers-py",
     "workers-runtime-sdk"
 ]
+
+[tool.poetry]
+name = "buzzline"
+version = "1.0.0"
+description = ""
+authors = []
+package-mode = false
