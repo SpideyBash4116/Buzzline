@@ -12,7 +12,11 @@ from workers import wsgi
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
+# Local development can create this directory; Workers may have a read-only filesystem.
+try:
+    UPLOAD_DIR.mkdir(exist_ok=True)
+except OSError:
+    pass
 DB_PATH = BASE_DIR / "buzzline.db"
 SECRET_FILE = BASE_DIR / ".secret_key"
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
@@ -26,7 +30,11 @@ def load_or_create_secret():
     if SECRET_FILE.exists():
         return SECRET_FILE.read_text().strip()
     key = secrets.token_hex(32)
-    SECRET_FILE.write_text(key)
+    try:
+        SECRET_FILE.write_text(key)
+    except OSError:
+        # Read-only runtimes need BUZZLINE_SECRET_KEY configured for stable sessions.
+        pass
     return key
 
 app = Flask(__name__)
