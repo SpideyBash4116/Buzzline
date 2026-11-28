@@ -3,6 +3,7 @@ import sqlite3
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import Flask, request, jsonify, session, render_template, redirect, url_for, flash, send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -68,6 +69,16 @@ CREATE TABLE IF NOT EXISTS rebuzzes (
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, buzz_id)
 );
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL CHECK(length(body) <= 1000),
+    created_at TEXT NOT NULL,
+    read_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, recipient_id, id);
+CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at);
 """
 _d1_schema_ready = False
 
@@ -170,6 +181,16 @@ def init_db():
             created_at TEXT NOT NULL,
             PRIMARY KEY (user_id, buzz_id)
         );
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            body TEXT NOT NULL CHECK(length(body) <= 1000),
+            created_at TEXT NOT NULL,
+            read_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, recipient_id, id);
+        CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at);
         """)
 
 def current_user():
@@ -185,6 +206,17 @@ def login_user(user_id):
     session.permanent = True
     session["user_id"] = user_id
     session["csrf"] = secrets.token_urlsafe(24)
+
+def safe_next_url(target):
+    if not target:
+        return url_for("home")
+    parsed = urlsplit(target)
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/") or parsed.path.startswith("//"):
+        return url_for("home")
+    return target
+
+def login_redirect():
+    return redirect(url_for("login", next=request.full_path.rstrip("?")))
 
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
@@ -221,21 +253,40 @@ def require_user():
 
 @app.get("/")
 def home():
-    if not current_user():
-        return redirect(url_for("login"))
-    return render_template("home.html", user=current_user())
+    user = current_user()
+    if not user:
+        return login_redirect()
+    return render_template("home.html", user=user)
 
 @app.get("/explore")
 def explore():
-    if not current_user():
-        return redirect(url_for("login"))
-    return render_template("explore.html", user=current_user())
+    user = current_user()
+    if not user:
+        return login_redirect()
+    return render_template("explore.html", user=user)
 
 @app.get("/profile")
 def profile():
-    if not current_user():
-        return redirect(url_for("login"))
-    return render_template("profile.html", user=current_user())
+    user = current_user()
+    if not user:
+        return login_redirect()
+    return render_template("profile.html", user=user)
+
+@app.get("/messages")
+@app.get("/messages/<username>")
+def messages_page(username=None):
+    user = current_user()
+    if not user:
+        return login_redirect()
+    peer = None
+    if username:
+        with db() as con:
+            peer = con.execute("SELECT id, username FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
+        if not peer:
+            return render_template("messages.html", user=user, peer=None, missing_peer=True), 404
+        if peer["id"] == user["id"]:
+            peer = None
+    return render_template("messages.html", user=user, peer=peer, missing_peer=False)
 
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
@@ -254,10 +305,10 @@ def signup():
                         (username, generate_password_hash(password), datetime.now(timezone.utc).isoformat())
                     )
                     login_user(cur.lastrowid)
-                return redirect(url_for("home"))
+                return redirect(safe_next_url(request.form.get("next")))
             except sqlite3.IntegrityError:
                 flash("That username is already taken.")
-    return render_template("auth.html", mode="signup")
+    return render_template("auth.html", mode="signup", next_url=request.args.get("next", ""))
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -268,9 +319,9 @@ def login():
             user = con.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
         if user and check_password_hash(user["password_hash"], password):
             login_user(user["id"])
-            return redirect(url_for("home"))
+            return redirect(safe_next_url(request.form.get("next") or request.args.get("next")))
         flash("Incorrect username or password.")
-    return render_template("auth.html", mode="login")
+    return render_template("auth.html", mode="login", next_url=request.args.get("next", ""))
 
 @app.post("/logout")
 def logout():
@@ -444,6 +495,68 @@ def api_rebuzz(buzz_id):
         except sqlite3.IntegrityError:
             return jsonify(error="You've already rebuzzed this."), 409
     return jsonify(ok=True), 201
+
+
+@app.get("/api/messages")
+def api_conversations():
+    user = current_user()
+    if not user:
+        return jsonify(error="Sign in required."), 401
+    with db() as con:
+        rows = con.execute("""
+            SELECT u.id, u.username, m.body AS last_message, m.created_at,
+                   (SELECT COUNT(*) FROM messages unread
+                    WHERE unread.sender_id=u.id AND unread.recipient_id=?
+                      AND unread.read_at IS NULL) AS unread_count
+            FROM users u
+            JOIN messages m ON m.id = (
+                SELECT MAX(m2.id) FROM messages m2
+                WHERE (m2.sender_id=? AND m2.recipient_id=u.id)
+                   OR (m2.sender_id=u.id AND m2.recipient_id=?)
+            )
+            WHERE u.id != ?
+            ORDER BY m.id DESC
+        """, (user["id"], user["id"], user["id"], user["id"])).fetchall()
+    return jsonify(conversations=[dict(row) for row in rows])
+
+@app.route("/api/messages/<username>", methods=["GET", "POST"])
+def api_messages_thread(username):
+    user = current_user()
+    if not user:
+        return jsonify(error="Sign in required."), 401
+    with db() as con:
+        peer = con.execute("SELECT id, username FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
+        if not peer:
+            return jsonify(error="User not found."), 404
+        if peer["id"] == user["id"]:
+            return jsonify(error="You cannot message yourself."), 400
+        if request.method == "GET":
+            rows = con.execute("""
+                SELECT id, sender_id, recipient_id, body, created_at
+                FROM (
+                    SELECT id, sender_id, recipient_id, body, created_at
+                    FROM messages
+                    WHERE (sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?)
+                    ORDER BY id DESC LIMIT 200
+                ) ORDER BY id ASC
+            """, (user["id"], peer["id"], peer["id"], user["id"])).fetchall()
+            con.execute("UPDATE messages SET read_at=? WHERE sender_id=? AND recipient_id=? AND read_at IS NULL",
+                        (datetime.now(timezone.utc).isoformat(), peer["id"], user["id"]))
+            return jsonify(peer=dict(peer), messages=[dict(row) for row in rows])
+        supplied_csrf = request.headers.get("X-CSRF-Token", "")
+        if not secrets.compare_digest(supplied_csrf, session.get("csrf", "")):
+            return jsonify(error="Refresh the page and try again."), 403
+        data = request.get_json(silent=True) or {}
+        body = str(data.get("body", "")).strip()
+        if not body:
+            return jsonify(error="Write a message first."), 400
+        if len(body) > 1000:
+            return jsonify(error="Messages can be up to 1,000 characters."), 400
+        created_at = datetime.now(timezone.utc).isoformat()
+        cur = con.execute("INSERT INTO messages(sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?)",
+                          (user["id"], peer["id"], body, created_at))
+        return jsonify(message={"id":cur.lastrowid, "sender_id":user["id"], "recipient_id":peer["id"],
+                                "body":body, "created_at":created_at}), 201
 
 @app.get("/uploads/<path:filename>")
 def uploaded_file(filename):
