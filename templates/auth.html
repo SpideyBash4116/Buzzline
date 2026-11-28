@@ -6,6 +6,7 @@
   <h1>{{ 'Join Buzzline' if mode == 'signup' else 'Welcome back' }}</h1>
   <p class="muted">{{ 'Create an account and join the conversation.' if mode == 'signup' else 'Sign in to see what is buzzing.' }}</p>
   <form method="post">
+    <input type="hidden" name="next" value="{{ next_url|default('') }}">
     <label>Username</label>
     <input name="username" autocomplete="username" minlength="3" maxlength="20" required placeholder="your_username">
     <label>Password</label>
@@ -13,7 +14,7 @@
     <button class="primary wide" type="submit">{{ 'Create account' if mode == 'signup' else 'Sign in' }}</button>
   </form>
   <p class="switch">{{ 'Already have an account?' if mode == 'signup' else 'New to Buzzline?' }}
-    <a href="{{ url_for('login' if mode == 'signup' else 'signup') }}">{{ 'Sign in' if mode == 'signup' else 'Create an account' }}</a>
+    <a href="{{ url_for('login' if mode == 'signup' else 'signup', next=next_url|default('')) }}">{{ 'Sign in' if mode == 'signup' else 'Create an account' }}</a>
   </p>
 </div>
 {% endblock %}
