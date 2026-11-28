@@ -10,6 +10,11 @@ from werkzeug.utils import secure_filename
 from PIL import Image, UnidentifiedImageError
 from workers import wsgi
 
+try:
+    from pyodide.ffi import run_sync
+except ImportError:
+    run_sync = None
+
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "uploads"
 # Local development can create this directory; Workers may have a read-only filesystem.
@@ -38,7 +43,101 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,  # 30 days
 )
 
+D1_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS buzzes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    image_name TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS favorites (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    buzz_id INTEGER NOT NULL REFERENCES buzzes(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, buzz_id)
+);
+CREATE TABLE IF NOT EXISTS rebuzzes (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    buzz_id INTEGER NOT NULL REFERENCES buzzes(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, buzz_id)
+);
+"""
+_d1_schema_ready = False
+
+
+def _to_python(value):
+    converter = getattr(value, "to_py", None)
+    return converter() if callable(converter) else value
+
+
+class _D1Cursor:
+    def __init__(self, rows=None, lastrowid=None):
+        self._rows = rows or []
+        self.lastrowid = lastrowid
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return self._rows
+
+
+class _D1Connection:
+    """Small synchronous adapter for the existing Flask SQLite-style queries."""
+    def __init__(self, binding):
+        self.binding = binding
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=()):
+        statement = self.binding.prepare(sql)
+        if params:
+            statement = statement.bind(*params)
+
+        is_read = sql.lstrip().upper().startswith(("SELECT", "WITH", "PRAGMA"))
+        try:
+            if is_read:
+                result = _to_python(run_sync(statement.all()))
+                rows = _to_python(result.get("results", []))
+                return _D1Cursor(rows=rows)
+            result = _to_python(run_sync(statement.run()))
+            meta = _to_python(result.get("meta", {}))
+            return _D1Cursor(lastrowid=meta.get("last_row_id"))
+        except Exception as exc:
+            if "UNIQUE constraint failed" in str(exc):
+                raise sqlite3.IntegrityError(str(exc)) from exc
+            raise
+
+
 def db():
+    global _d1_schema_ready
+    try:
+        worker_env = request.environ.get("workers.env")
+    except RuntimeError:
+        worker_env = None
+
+    if worker_env is not None:
+        binding = getattr(worker_env, "DB", None)
+        if binding is None:
+            raise RuntimeError("Cloudflare D1 binding 'DB' is missing. Add a D1 database binding named DB to this Worker.")
+        if run_sync is None:
+            raise RuntimeError("The Cloudflare Python runtime bridge is unavailable.")
+        if not _d1_schema_ready:
+            run_sync(binding.exec(D1_SCHEMA))
+            _d1_schema_ready = True
+        return _D1Connection(binding)
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
