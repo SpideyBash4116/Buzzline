@@ -88,6 +88,20 @@ a.side-link.active { background: #493574; color: white; border: 1px solid #7255a
 .stat strong { display: block; font-size: 18px; color: #d7c7ff; }
 .stat span { font-size: 11px; color: var(--muted); }
 
+
+.chat-layout { display:grid; grid-template-columns:minmax(220px, 0.8fr) minmax(0, 1.5fr); gap:14px; }
+.chat-list,.chat-panel { padding:16px; min-width:0; }
+.chat-person { display:block; padding:12px; margin:7px 0; border:1px solid var(--line); border-radius:7px; text-decoration:none; color:var(--text); background:#ffffff06; }
+.chat-person:hover,.chat-person.active { background:#493574; border-color:#7255a8; }
+.chat-person small { display:block; color:var(--muted); margin-top:5px; overflow-wrap:anywhere; }
+.chat-window { min-height:350px; max-height:55vh; overflow:auto; display:flex; flex-direction:column; gap:10px; padding:12px; background:#100d20aa; border:1px solid var(--line); border-radius:8px; }
+.chat-bubble { max-width:82%; padding:10px 13px; border-radius:12px; background:#30264a; overflow-wrap:anywhere; line-height:1.45; }
+.chat-bubble.mine { align-self:flex-end; background:#57408b; }
+.chat-time { display:block; font-size:10px; color:#c1b4df; margin-top:5px; }
+.chat-compose { display:flex; gap:8px; margin-top:12px; }
+.chat-compose textarea { min-height:46px; max-height:120px; }
+@media(max-width:700px) { .chat-layout { grid-template-columns:1fr; } .chat-window { max-height:45vh; } }
+
   </style>
 </head>
 <body>
