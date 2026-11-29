@@ -172,6 +172,12 @@ class BuzzlineDesktop:
 
         tk.Button(self.root, text="Refresh feed", command=self.refresh, bg="#30264a", fg="white").pack(pady=8)
         self.refresh()
+        self.root.after(1000, self._schedule_auto_refresh)
+
+    def _schedule_auto_refresh(self):
+        """Automatically refresh the feed every 1 second."""
+        self.refresh()
+        self.root.after(1000, self._schedule_auto_refresh)
 
     def pick_image(self):
         path = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg *.gif *.webp")])

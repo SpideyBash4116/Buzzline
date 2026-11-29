@@ -61,8 +61,3 @@ Both clients connect to the same local server and share the same accounts and po
 - The first run creates `buzzline.db`, the `uploads` folder, and `.secret_key`.
 - The server binds to localhost only, so this starter is private to your computer.
 - This is a local development starter, not ready for public internet hosting. Before public deployment, configure HTTPS, CSRF protection, rate limiting, moderation/reporting tools, backups, and stronger upload scanning.
-
-Archived: requirements.txt
-Flask>=3.0,<4
-Pillow>=10.0
-requests>=2.31
