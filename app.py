@@ -3,37 +3,30 @@ import sqlite3
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from flask import Flask, request, jsonify, session, render_template, redirect, url_for, flash, send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from PIL import Image, UnidentifiedImageError
-from workers import wsgi
-
-try:
-    from pyodide.ffi import run_sync
-except ImportError:
-    run_sync = None
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "uploads"
-# Local development can create this directory; Workers may have a read-only filesystem.
-try:
-    UPLOAD_DIR.mkdir(exist_ok=True)
-except OSError:
-    pass
+UPLOAD_DIR.mkdir(exist_ok=True)
 DB_PATH = BASE_DIR / "buzzline.db"
 SECRET_FILE = BASE_DIR / ".secret_key"
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 def load_or_create_secret():
-    """Read the configured secret without requesting randomness during Worker startup."""
-    return os.environ.get(
-        "BUZZLINE_SECRET_KEY",
-        "LOCAL-ONLY-CHANGE-ME-BUZZLINE-SECRET-KEY",
-    )
+    """Keep the same secret across restarts so sessions stay valid."""
+    env = os.environ.get("BUZZLINE_SECRET_KEY")
+    if env:
+        return env
+    if SECRET_FILE.exists():
+        return SECRET_FILE.read_text().strip()
+    key = secrets.token_hex(32)
+    SECRET_FILE.write_text(key)
+    return key
 
 app = Flask(__name__)
 app.config.update(
@@ -44,111 +37,7 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,  # 30 days
 )
 
-D1_SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-    password_hash TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS buzzes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    body TEXT NOT NULL,
-    image_name TEXT,
-    created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS favorites (
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    buzz_id INTEGER NOT NULL REFERENCES buzzes(id) ON DELETE CASCADE,
-    PRIMARY KEY (user_id, buzz_id)
-);
-CREATE TABLE IF NOT EXISTS rebuzzes (
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    buzz_id INTEGER NOT NULL REFERENCES buzzes(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, buzz_id)
-);
-CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    body TEXT NOT NULL CHECK(length(body) <= 1000),
-    created_at TEXT NOT NULL,
-    read_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, recipient_id, id);
-CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at);
-"""
-_d1_schema_ready = False
-
-
-def _to_python(value):
-    converter = getattr(value, "to_py", None)
-    return converter() if callable(converter) else value
-
-
-class _D1Cursor:
-    def __init__(self, rows=None, lastrowid=None):
-        self._rows = rows or []
-        self.lastrowid = lastrowid
-
-    def fetchone(self):
-        return self._rows[0] if self._rows else None
-
-    def fetchall(self):
-        return self._rows
-
-
-class _D1Connection:
-    """Small synchronous adapter for the existing Flask SQLite-style queries."""
-    def __init__(self, binding):
-        self.binding = binding
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
-
-    def execute(self, sql, params=()):
-        statement = self.binding.prepare(sql)
-        if params:
-            statement = statement.bind(*params)
-
-        is_read = sql.lstrip().upper().startswith(("SELECT", "WITH", "PRAGMA"))
-        try:
-            if is_read:
-                result = _to_python(run_sync(statement.all()))
-                rows = _to_python(result.get("results", []))
-                return _D1Cursor(rows=rows)
-            result = _to_python(run_sync(statement.run()))
-            meta = _to_python(result.get("meta", {}))
-            return _D1Cursor(lastrowid=meta.get("last_row_id"))
-        except Exception as exc:
-            if "UNIQUE constraint failed" in str(exc):
-                raise sqlite3.IntegrityError(str(exc)) from exc
-            raise
-
-
 def db():
-    global _d1_schema_ready
-    try:
-        worker_env = request.environ.get("workers.env")
-    except RuntimeError:
-        worker_env = None
-
-    if worker_env is not None:
-        binding = getattr(worker_env, "DB", None)
-        if binding is None:
-            raise RuntimeError("Cloudflare D1 binding 'DB' is missing. Add a D1 database binding named DB to this Worker.")
-        if run_sync is None:
-            raise RuntimeError("The Cloudflare Python runtime bridge is unavailable.")
-        if not _d1_schema_ready:
-            run_sync(binding.exec(D1_SCHEMA))
-            _d1_schema_ready = True
-        return _D1Connection(binding)
-
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -181,16 +70,6 @@ def init_db():
             created_at TEXT NOT NULL,
             PRIMARY KEY (user_id, buzz_id)
         );
-        CREATE TABLE IF NOT EXISTS messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            body TEXT NOT NULL CHECK(length(body) <= 1000),
-            created_at TEXT NOT NULL,
-            read_at TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, recipient_id, id);
-        CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at);
         """)
 
 def current_user():
@@ -206,17 +85,6 @@ def login_user(user_id):
     session.permanent = True
     session["user_id"] = user_id
     session["csrf"] = secrets.token_urlsafe(24)
-
-def safe_next_url(target):
-    if not target:
-        return url_for("home")
-    parsed = urlsplit(target)
-    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/") or parsed.path.startswith("//"):
-        return url_for("home")
-    return target
-
-def login_redirect():
-    return redirect(url_for("login", next=request.full_path.rstrip("?")))
 
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
@@ -253,40 +121,21 @@ def require_user():
 
 @app.get("/")
 def home():
-    user = current_user()
-    if not user:
-        return login_redirect()
-    return render_template("home.html", user=user)
+    if not current_user():
+        return redirect(url_for("login"))
+    return render_template("home.html", user=current_user())
 
 @app.get("/explore")
 def explore():
-    user = current_user()
-    if not user:
-        return login_redirect()
-    return render_template("explore.html", user=user)
+    if not current_user():
+        return redirect(url_for("login"))
+    return render_template("explore.html", user=current_user())
 
 @app.get("/profile")
 def profile():
-    user = current_user()
-    if not user:
-        return login_redirect()
-    return render_template("profile.html", user=user)
-
-@app.get("/messages")
-@app.get("/messages/<username>")
-def messages_page(username=None):
-    user = current_user()
-    if not user:
-        return login_redirect()
-    peer = None
-    if username:
-        with db() as con:
-            peer = con.execute("SELECT id, username FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
-        if not peer:
-            return render_template("messages.html", user=user, peer=None, missing_peer=True), 404
-        if peer["id"] == user["id"]:
-            peer = None
-    return render_template("messages.html", user=user, peer=peer, missing_peer=False)
+    if not current_user():
+        return redirect(url_for("login"))
+    return render_template("profile.html", user=current_user())
 
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
@@ -305,10 +154,10 @@ def signup():
                         (username, generate_password_hash(password), datetime.now(timezone.utc).isoformat())
                     )
                     login_user(cur.lastrowid)
-                return redirect(safe_next_url(request.form.get("next")))
+                return redirect(url_for("home"))
             except sqlite3.IntegrityError:
                 flash("That username is already taken.")
-    return render_template("auth.html", mode="signup", next_url=request.args.get("next", ""))
+    return render_template("auth.html", mode="signup")
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -319,9 +168,9 @@ def login():
             user = con.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
         if user and check_password_hash(user["password_hash"], password):
             login_user(user["id"])
-            return redirect(safe_next_url(request.form.get("next") or request.args.get("next")))
+            return redirect(url_for("home"))
         flash("Incorrect username or password.")
-    return render_template("auth.html", mode="login", next_url=request.args.get("next", ""))
+    return render_template("auth.html", mode="login")
 
 @app.post("/logout")
 def logout():
@@ -496,68 +345,6 @@ def api_rebuzz(buzz_id):
             return jsonify(error="You've already rebuzzed this."), 409
     return jsonify(ok=True), 201
 
-
-@app.get("/api/messages")
-def api_conversations():
-    user = current_user()
-    if not user:
-        return jsonify(error="Sign in required."), 401
-    with db() as con:
-        rows = con.execute("""
-            SELECT u.id, u.username, m.body AS last_message, m.created_at,
-                   (SELECT COUNT(*) FROM messages unread
-                    WHERE unread.sender_id=u.id AND unread.recipient_id=?
-                      AND unread.read_at IS NULL) AS unread_count
-            FROM users u
-            JOIN messages m ON m.id = (
-                SELECT MAX(m2.id) FROM messages m2
-                WHERE (m2.sender_id=? AND m2.recipient_id=u.id)
-                   OR (m2.sender_id=u.id AND m2.recipient_id=?)
-            )
-            WHERE u.id != ?
-            ORDER BY m.id DESC
-        """, (user["id"], user["id"], user["id"], user["id"])).fetchall()
-    return jsonify(conversations=[dict(row) for row in rows])
-
-@app.route("/api/messages/<username>", methods=["GET", "POST"])
-def api_messages_thread(username):
-    user = current_user()
-    if not user:
-        return jsonify(error="Sign in required."), 401
-    with db() as con:
-        peer = con.execute("SELECT id, username FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
-        if not peer:
-            return jsonify(error="User not found."), 404
-        if peer["id"] == user["id"]:
-            return jsonify(error="You cannot message yourself."), 400
-        if request.method == "GET":
-            rows = con.execute("""
-                SELECT id, sender_id, recipient_id, body, created_at
-                FROM (
-                    SELECT id, sender_id, recipient_id, body, created_at
-                    FROM messages
-                    WHERE (sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?)
-                    ORDER BY id DESC LIMIT 200
-                ) ORDER BY id ASC
-            """, (user["id"], peer["id"], peer["id"], user["id"])).fetchall()
-            con.execute("UPDATE messages SET read_at=? WHERE sender_id=? AND recipient_id=? AND read_at IS NULL",
-                        (datetime.now(timezone.utc).isoformat(), peer["id"], user["id"]))
-            return jsonify(peer=dict(peer), messages=[dict(row) for row in rows])
-        supplied_csrf = request.headers.get("X-CSRF-Token", "")
-        if not secrets.compare_digest(supplied_csrf, session.get("csrf", "")):
-            return jsonify(error="Refresh the page and try again."), 403
-        data = request.get_json(silent=True) or {}
-        body = str(data.get("body", "")).strip()
-        if not body:
-            return jsonify(error="Write a message first."), 400
-        if len(body) > 1000:
-            return jsonify(error="Messages can be up to 1,000 characters."), 400
-        created_at = datetime.now(timezone.utc).isoformat()
-        cur = con.execute("INSERT INTO messages(sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?)",
-                          (user["id"], peer["id"], body, created_at))
-        return jsonify(message={"id":cur.lastrowid, "sender_id":user["id"], "recipient_id":peer["id"],
-                                "body":body, "created_at":created_at}), 201
-
 @app.get("/uploads/<path:filename>")
 def uploaded_file(filename):
     return send_from_directory(UPLOAD_DIR, filename)
@@ -570,5 +357,3 @@ if __name__ == "__main__":
     init_db()
     print("Buzzline is starting at http://127.0.0.1:5000")
     app.run(host="127.0.0.1", port=5000, debug=False)
-
-Default = wsgi.entrypoint(app)
